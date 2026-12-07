@@ -808,7 +808,7 @@ class ApplicationPartPropfind(ApplicationBase):
                         c_permissions_filter = share['Permissions']
                         if logger.isEnabledFor(logging.DEBUG):
                             logger.trace("PROPFIND: test shared collection: PathOrToken=%r PathMapped=%r Owner=%r Permissions=%r", c_share, c_path, c_user, c_permissions_filter)
-                        c_access = Access(self._rights, c_user, set([]), c_path, c_permissions_filter)
+                        c_access = Access(self._rights, c_user, user_groups, c_path, c_permissions_filter)
                         share_freebusy_only = (
                             "f" in c_access.permissions and not c_access.check("r"))
                         if not c_access.check("r") and not c_access.allows_freebusy():
@@ -817,7 +817,7 @@ class ApplicationPartPropfind(ApplicationBase):
                         logger.debug("PROPFIND: lookup shared collection: PathOrToken=%r PathMapped=%r Owner=%r Permissions=%r", c_share, c_path, c_user, c_permissions_filter)
                         with self._storage.acquire_lock("r", c_user):
                             c_items_iter = iter(self._storage.discover(c_path, "0"))
-                            c_allowed_items = list(self._collect_allowed_items(c_items_iter, c_user, set([])))
+                            c_allowed_items = list(self._collect_allowed_items(c_items_iter, c_user, user_groups))
                         for item, permission, raw_permissions in c_allowed_items:
                             if share_freebusy_only and isinstance(item, storage.BaseCollection):
                                 if item.tag == "VCALENDAR" and "w" in c_access.permissions:

@@ -10077,6 +10077,103 @@ permissions: RrWw""")
             logging.info("\n*** GET from self as user1 -> 200")
             self.get(path_self_u1 + "event1.ics", login="user1:user1pw")
 
+    def test_sharing_api_map_group_privileges_in_listing(self) -> None:
+        """share-by-map: PROPFIND DEPTH=1 lists a share with the privileges the user's groups grant, matching a write through the share."""
+        rights_file_path = os.path.join(self.colpath, "rights")
+        with open(rights_file_path, "w") as f:
+            f.write("""\
+[principal]
+user: .+
+collection: {user}
+permissions: RW
+[shared]
+user: .+
+collection: shared
+permissions: RW
+[shared-calendar-group12]
+groups: group12
+collection: shared/[^/]+
+permissions: rw
+[shared-calendar-group3]
+groups: group3
+collection: shared/[^/]+
+permissions: r
+[shared-calendar-owner]
+user: user1
+collection: shared/calendarO-[^/]+
+permissions: r
+""")
+
+        self.configure({"rights": {"file": rights_file_path}})
+        self.configure({"auth": {"type": "htpasswd",
+                                 "htpasswd_filename": self.htpasswd_file_path,
+                                 "htpasswd_encryption": "plain"},
+                        "group": {"type": "htgroup",
+                                  "htgroup_filename": self.htgroup_file_path},
+                        "sharing": {
+                                    "type": "csv",
+                                    "permit_create_map": "True",
+                                    "permit_create_map_for_group": "True",
+                                    "permit_create_token": "False",
+                                    "collection_by_map": "True",
+                                    "collection_by_token": "False"},
+                        "logging": {"request_header_on_debug": "False",
+                                    "response_content_on_debug": "True",
+                                    "request_content_on_debug": "True"},
+                        "rights": {"type": "from_file"}})
+
+        json_dict: dict
+
+        self.mkcol("/shared/", login="user1:user1pw")
+
+        for db_type in list(filter(lambda item: item != "none", sharing.INTERNAL_TYPES)):
+            logging.info("\n*** test: %s", db_type)
+            self.configure({"sharing": {"type": db_type}})
+
+            # group12 (user1, user2) may write both calendars, group3 (user3) may only read them.
+            # The share owner user1 without groups may read calendarO and has no rights on calendarG,
+            # so checking without the user's groups lists calendarO read-only and does not list calendarG.
+            for calendar in ["calendarO", "calendarG"]:
+                path_mapped = "/shared/" + calendar + "-" + db_type + ".ics/"
+                path_shared = "/{user}/" + calendar + "-" + db_type + ".ics/"
+                self.mkcalendar(path_mapped, login="user1:user1pw")
+
+                logging.info("\n*** create map :group12,group3/user1 rw for %s -> 200", calendar)
+                json_dict = {}
+                json_dict['User'] = ":group12,group3"
+                json_dict['PathMapped'] = path_mapped
+                json_dict['PathOrToken'] = path_shared
+                json_dict['Permissions'] = "rw"
+                json_dict['Enabled'] = True
+                json_dict['Hidden'] = False
+                _, headers, answer = self._sharing_api_json("map", "create", check=200, login="user1:user1pw", json_dict=json_dict)
+
+                # listing and write access have to agree: write by group12, read-only for group3
+                for user, password, writable in [("user2", "user2pw", True),
+                                                 ("user3", "user3pw", False)]:
+                    path_base_user = "/" + user + "/"
+                    path_shared_user = path_shared.replace("{user}", user)
+                    logging.info("\n*** PROPFIND/privileges DEPTH=1 as %s for %s", user, calendar)
+                    _, responses = self.propfind(path_base_user, """\
+<?xml version="1.0" encoding="utf-8"?>
+<propfind xmlns="DAV:">
+    <prop>
+        <current-user-privilege-set />
+    </prop>
+</propfind>""", login=user + ":" + password, HTTP_DEPTH="1")
+                    assert path_shared_user in responses
+                    response = responses[path_shared_user]
+                    assert not isinstance(response, int)
+                    status, prop = response["D:current-user-privilege-set"]
+                    assert status == 200
+                    privileges_list = [xmlutils.make_human_tag(privilege.findall("*")[0].tag) for privilege in prop.findall(xmlutils.make_clark("D:privilege"))]
+                    assert "D:read" in privileges_list
+                    assert ("D:write-content" in privileges_list) == writable
+
+                    logging.info("\n*** PUT via share as %s for %s -> %s", user, calendar, 201 if writable else 403)
+                    event = get_file_content("event1.ics")
+                    self.put(path_shared_user + "event1-" + user + ".ics", event, check=201 if writable else 403, login=user + ":" + password)
+
     def test_sharing_api_caldav_carddav_workflow(self) -> None:
         """Share a calendar by map and an address book by token, then use both."""
         self.configure({"auth": {"type": "htpasswd",

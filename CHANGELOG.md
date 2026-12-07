@@ -2,6 +2,7 @@
 
 ## 3.9.4.dev
 * Adjust: contrib/systemd: harden default radicale.service unit
+* Fix: sharing: a PROPFIND with depth 1 on a user's collection checked the rights of the user's shares without the user's groups (regression in 3.9.0). A share writable through a group membership was listed read-only, and a share readable only through a group membership was not listed. GET, PUT, DELETE and REPORT through the share already use those groups
 
 ## 3.9.3
 * Fix: [rights] from_file: the rights file is read as UTF-8, with or without a BOM, like configuration files. It used to be read with the locale encoding, so on Windows with a legacy code page, or another non-UTF-8 locale, a non-ASCII rule failed to load or silently did not match. A rights file saved in a legacy encoding has to be converted to UTF-8
